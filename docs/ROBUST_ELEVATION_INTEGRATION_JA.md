@@ -42,7 +42,8 @@
 
 ## 改良版の保存先と出力
 
-`TerrainModel::frames_`は最新5入力のXYZ点群。
+`TerrainModel::frames_`は設定した件数のXYZ点群を入力ごとにodomのセルへ分けて保持する。
+各セルでは入力順に点を結合し、高さ順に一度だけ並べる。地面の証明に使う近傍だけで凸包を作り、同じ更新内で再利用する。
 `TerrainModel::cells_`はodomのXY格子に対応する判定・理由・時刻のメモリ内cache。
 `TerrainModel::retained_`は探索adapterだけが有効にする実測地形の保持cache。
 安全(reason=20)、セル内高さ幅30mm以上の段差(reason=30)、周囲との段差(reason=40)、

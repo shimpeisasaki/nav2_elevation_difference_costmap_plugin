@@ -8,13 +8,9 @@
 
 namespace nav2_elevation_difference_costmap_plugin
 {
-std::optional<HeightStatistics> heightStatistics(std::vector<Point> points, unsigned min_points)
+static std::optional<HeightStatistics> sortedStatistics(
+  std::vector<Point> & points, unsigned min_points)
 {
-  points.erase(
-    std::remove_if(
-      points.begin(), points.end(), [](const Point & p) {
-        return !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z);
-      }), points.end());
   const size_t n = points.size();
   if (min_points < 3 || n < min_points) {return std::nullopt;}
   std::sort(
@@ -29,6 +25,16 @@ std::optional<HeightStatistics> heightStatistics(std::vector<Point> points, unsi
   const double count = hi - lo + 1;
   return HeightStatistics{{center.x / count, center.y / count, center.z / count},
     points[lo].z, points[n / 2].z, points[hi].z, n};
+}
+
+std::optional<HeightStatistics> heightStatistics(std::vector<Point> points, unsigned min_points)
+{
+  points.erase(
+    std::remove_if(
+      points.begin(), points.end(), [](const Point & p) {
+        return !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z);
+      }), points.end());
+  return sortedStatistics(points, min_points);
 }
 GridProjection::GridProjection(const std::array<double, 6> & t)
 {
@@ -71,6 +77,7 @@ Footprint convexHull(Footprint points)
   points.erase(std::unique(points.begin(), points.end()), points.end());
   if (points.size() < 3) {return points;}
   Footprint hull;
+  hull.reserve(std::min<size_t>(points.size(), 32));
   for (const auto & p : points) {
     while (hull.size() > 1 && side(hull[hull.size() - 2], hull.back(), p) <= 0.) {
       hull.pop_back();
@@ -115,6 +122,7 @@ bool surfacePlane(const std::vector<Surface> & rows, double max_residual, Plane 
 {
   if (!plane(rows, out)) {return false;}
   std::vector<Surface> inliers;
+  inliers.reserve(rows.size());
   for (const auto & p : rows) {
     if (std::abs(p.z - out.z(p.x, p.y)) <= max_residual) {inliers.push_back(p);}
   }
@@ -181,48 +189,57 @@ bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
   if (!std::isfinite(stamp) || stamp <= last_stamp_ || stamp < 0 || input.size() > 1000000) {
     return false;
   }
-  std::vector<Point> finite;
-  for (const auto & p:input) {
+  // The observation grid is fixed in odom. Bin each accepted point only once.
+  const double r = options_.resolution;
+  Frame current;
+  for (const auto & p : input) {
     if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
-      std::abs(p.x) < 1e5 && std::abs(p.y) < 1e5 && std::abs(p.z) < 1e4) {finite.push_back(p);}
+      std::abs(p.x) < 1e5 && std::abs(p.y) < 1e5 && std::abs(p.z) < 1e4)
+    {
+      current[{int(std::floor(p.x / r)), int(std::floor(p.y / r))}].push_back(p);
+    }
   }
   // Empty input advances the observation window, but never proves free ground.
-  frames_.push_back(std::move(finite));
+  frames_.push_back(std::move(current));
   while (frames_.size() > options_.accumulation_frames) {frames_.pop_front();}
-  const double r = options_.resolution;
-  struct Bucket {std::vector<Point> points;};
+  const auto & observed = frames_.back();
+  struct Bucket
+  {
+    std::vector<Point> points;
+    double lower{}, upper{};
+    std::optional<Footprint> hull;
+  };
   std::unordered_map<Key, Bucket, KeyHash> buckets;
-  std::unordered_map<Key, bool, KeyHash> observed;
-  for (const auto & p:frames_.back()) {
-    observed[{int(std::floor(p.x / r)), int(std::floor(p.y / r))}] = true;
-  }
-  for (const auto & frame:frames_) {
-    for (const auto & p:frame) {
-      auto & b = buckets[{int(std::floor(p.x / r)), int(std::floor(p.y / r))}];
-      b.points.push_back(p);
+  buckets.reserve(observed.size() * 2);
+  // Preserve chronological and within-frame order, including equal-height ties.
+  for (const auto & frame : frames_) {
+    for (const auto & item : frame) {
+      auto & points = buckets[item.first].points;
+      if (points.empty()) {
+        // Limit speculative allocation when a cell disappears on the next scan.
+        points.reserve(
+          item.second.size() + std::min<size_t>(
+            128,
+            item.second.size() * (frames_.size() - 1)));
+      }
+      points.insert(points.end(), item.second.begin(), item.second.end());
     }
   }
   Surfaces surfaces;
-  std::unordered_map<Key, Footprint, KeyHash> footprints;
-  for (auto & item:buckets) {
-    auto points = std::move(item.second.points);
-    const auto stats = heightStatistics(points, options_.min_points);
+  surfaces.reserve(buckets.size() * 2);
+  for (auto & item : buckets) {
+    auto & bucket = item.second;
+    const auto stats = sortedStatistics(bucket.points, options_.min_points);
     if (!stats) {continue;}
-    // XYZ must come from the same retained height interval, not the cell center.
+    bucket.lower = stats->lower;
+    bucket.upper = stats->upper;
     surfaces[item.first] = {stats->centroid.x, stats->centroid.y, stats->centroid.z,
       stats->upper - stats->lower, unsigned(stats->count)};
-    if (stats->upper - stats->lower < options_.max_spread) {
-      Footprint support;
-      for (const auto & p : points) {
-        // Include ties at the measured quantile heights; equal-height spatial
-        // extremes must not depend on the height sort's arbitrary tie order.
-        if (p.z >= stats->lower && p.z <= stats->upper) {support.push_back({p.x, p.y});}
-      }
-      footprints[item.first] = convexHull(std::move(support));
-    }
   }
+  const double slope_limit = std::tan(options_.max_slope_deg * std::acos(-1.) / 180.) + 1e-8;
   const auto neighborhood = [&](Key key, int axis, int side) {
       std::vector<Surface> rows;
+      rows.reserve(25);
       for (int dy = -2; dy <= 2; ++dy) {
         for (int dx = -2; dx <= 2; ++dx) {
           const int offset = axis == 0 ? dx : dy;
@@ -259,9 +276,8 @@ bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
         const double residual = s.z - fitted.z(s.x, s.y);
         if (std::abs(residual) >= options_.step_height - 1e-8) {
           cell = {254, 40, stamp};
-        } else if (options_.slope_detection_enabled && std::hypot(
-            fitted.a,
-            fitted.b) > std::tan(options_.max_slope_deg * std::acos(-1.) / 180.) + 1e-8)
+        } else if (options_.slope_detection_enabled &&
+          std::hypot(fitted.a, fitted.b) > slope_limit)
         {
           cell = {254, 60, stamp};
         } else {
@@ -269,7 +285,7 @@ bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
           if (independent) {
             // Worst measured plane discrepancy plus the entire quantile spread
             // consumes the point residual budget. No trimmed point inherits it.
-            double uncertainty = std::abs(s.z - fitted.z(s.x, s.y)) + s.spread;
+            double uncertainty = std::abs(residual) + s.spread;
             for (const auto & p : neighbors) {
               uncertainty = std::max(
                 uncertainty, std::abs(p.z - fitted.z(p.x, p.y)) + p.spread);
@@ -316,15 +332,27 @@ bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
     const auto & cell = evaluated.at(it->first);
     if (cell.cost != 0 || cell.reason != 20) {it = ground_certificates_.erase(it); continue;}
     Footprint support;
+    support.reserve(256);
     const auto & own = surfaces.at(it->first);
     for (int dy = -2; dy <= 2; ++dy) {
       for (int dx = -2; dx <= 2; ++dx) {
         const Key key{it->first.x + dx, it->first.y + dy};
-        const auto found = footprints.find(key);
-        if (found == footprints.end()) {continue;}
-        const auto & measured = surfaces.at(key);
+        const auto found = surfaces.find(key);
+        if (found == surfaces.end() || found->second.spread >= options_.max_spread) {continue;}
+        const auto & measured = found->second;
         if (!(key == it->first) && measured.x == own.x && measured.y == own.y) {continue;}
-        support.insert(support.end(), found->second.begin(), found->second.end());
+        // Only surviving certificates need support. Share each hull across neighbors.
+        auto & bucket = buckets.at(key);
+        if (!bucket.hull) {
+          Footprint points;
+          points.reserve(bucket.points.size());
+          for (const auto & p : bucket.points) {
+            // Include all ties at both quantile heights.
+            if (p.z >= bucket.lower && p.z <= bucket.upper) {points.push_back({p.x, p.y});}
+          }
+          bucket.hull = convexHull(std::move(points));
+        }
+        support.insert(support.end(), bucket.hull->begin(), bucket.hull->end());
       }
     }
     it->second.footprint = convexHull(std::move(support));
@@ -391,9 +419,12 @@ TerrainCell TerrainModel::at(Key key, double now, EvidenceView view) const
     now - it->second.stamp > options_.safe_lifetime)) {return {};}
   return it->second;
 }
-TerrainCell TerrainModel::area(
-  const std::array<std::array<double, 2>, 4> & q, double now,
-  EvidenceView view) const
+namespace
+{
+template<size_t N>
+std::array<TerrainCell, N> queryArea(
+  const TerrainModel & model, const std::array<std::array<double, 2>, 4> & q, double now,
+  const std::array<EvidenceView, N> & views)
 {
   double xmin = INFINITY, ymin = INFINITY, xmax = -INFINITY, ymax = -INFINITY;
   for (const auto & p:q) {
@@ -402,17 +433,45 @@ TerrainCell TerrainModel::area(
     xmin = std::min(xmin, p[0]); xmax = std::max(xmax, p[0]);
     ymin = std::min(ymin, p[1]); ymax = std::max(ymax, p[1]);
   }
-  const double r = options_.resolution;
+  const double r = model.options().resolution;
   if ((xmax - xmin) / r > 100 || (ymax - ymin) / r > 100) {return {};}
-  TerrainCell result{0, 20, last_stamp_}; bool any = false, unknown = false;
-  for (int y = int(std::floor(ymin / r)); y <= int(std::floor(ymax / r)); ++y) {
-    for (int x = int(std::floor(xmin / r)); x <= int(std::floor(xmax / r)); ++x) {
+  std::array<TerrainCell, N> results;
+  results.fill(TerrainCell{0, 20, model.lastStamp()});
+  bool any = false;
+  size_t hazards = 0;
+  const int first_x = int(std::floor(xmin / r)), last_x = int(std::floor(xmax / r));
+  const int last_y = int(std::floor(ymax / r));
+  for (int y = int(std::floor(ymin / r)); y <= last_y; ++y) {
+    for (int x = first_x; x <= last_x; ++x) {
       if (!overlap(q, x * r, y * r, r)) {continue;}
-      any = true; auto value = at({x, y}, now, view);
-      if (value.cost == 254) {return value;}
-      unknown |= value.cost == 255;
+      any = true;
+      for (size_t i = 0; i < N; ++i) {
+        // Preserve the first hazard in each view, even after an unknown cell.
+        if (results[i].cost == 254) {continue;}
+        const auto value = model.at({x, y}, now, views[i]);
+        if (value.cost == 254) {
+          results[i] = value;
+          if (++hazards == N) {return results;}
+        } else if (value.cost == 255) {
+          results[i] = TerrainCell{};
+        }
+      }
     }
   }
-  return !any || unknown ? TerrainCell{} : result;
+  if (!any) {return {};}
+  return results;
+}
+}  // namespace
+TerrainCell TerrainModel::area(
+  const std::array<std::array<double, 2>, 4> & q, double now,
+  EvidenceView view) const
+{
+  return queryArea<1>(*this, q, now, {view})[0];
+}
+TerrainModel::AreaEvidence TerrainModel::areaBoth(
+  const std::array<std::array<double, 2>, 4> & q, double now) const
+{
+  const auto cells = queryArea<2>(*this, q, now, {EvidenceView::Local, EvidenceView::Retained});
+  return {cells[0], cells[1]};
 }
 }  // namespace nav2_elevation_difference_costmap_plugin

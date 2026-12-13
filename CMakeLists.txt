@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.8)
 project(nav2_elevation_difference_costmap_plugin)
 
-# The mapper queries this library twice for every SLAM cell. An unset build
+# The mapper queries both evidence views for every SLAM cell. An unset build
 # type otherwise compiles that hot path without optimization, even though the
 # consuming recovery_navigation executable defaults to RelWithDebInfo.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

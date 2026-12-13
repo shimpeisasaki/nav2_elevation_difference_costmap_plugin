@@ -286,6 +286,31 @@ TEST(TerrainModel, CellAreaRejectsUnknownAndRetainsHazardsAtEdges)
   terrain::GridProjection shift({1, 0, 2., 0, 1, -1.});
   EXPECT_EQ(model.area(shift.sourceQuad(1.85, -1., .1), 1.).cost, 254);
 }
+TEST(TerrainModel, JointAreaPreservesEachViewAcrossLocalExpiryAndHazards)
+{
+  auto o = options();
+  o.retain_global_evidence = true;
+  terrain::TerrainModel model(o);
+  ASSERT_TRUE(model.observe(scene(0, 0, .05), 1.));
+  terrain::GridProjection identity({1, 0, 0, 0, 1, 0});
+  const auto expired = model.areaBoth(identity.sourceQuad(-.2, 0, .1), 100.);
+  EXPECT_EQ(expired.local.cost, 255);
+  EXPECT_EQ(expired.retained.cost, 0);
+  for (const double now : {1., 100.}) {
+    for (const double x : {-.2, -.15, 1.}) {
+      const auto quad = identity.sourceQuad(x, 0, .1);
+      const auto both = model.areaBoth(quad, now);
+      const auto local = model.area(quad, now);
+      const auto retained = model.area(quad, now, terrain::EvidenceView::Retained);
+      EXPECT_EQ(both.local.cost, local.cost);
+      EXPECT_EQ(both.local.reason, local.reason);
+      EXPECT_EQ(both.local.stamp, local.stamp);
+      EXPECT_EQ(both.retained.cost, retained.cost);
+      EXPECT_EQ(both.retained.reason, retained.reason);
+      EXPECT_EQ(both.retained.stamp, retained.stamp);
+    }
+  }
+}
 TEST(TerrainModel, InvalidParametersAndNonfiniteInput)
 {
   auto o = options();o.resolution = 0;EXPECT_THROW(

@@ -73,6 +73,13 @@ public:
   TerrainCell area(
     const std::array<std::array<double, 2>, 4> & quad, double now,
     EvidenceView view = EvidenceView::Local) const;
+  struct AreaEvidence
+  {
+    TerrainCell local;
+    TerrainCell retained;
+  };
+  // Share the geometric overlap checks, keeping hazard priority independent in each view.
+  AreaEvidence areaBoth(const std::array<std::array<double, 2>, 4> & quad, double now) const;
   void reset();
   void setSlopeDetectionEnabled(bool enabled);
   double lastStamp() const {return last_stamp_;}
@@ -83,7 +90,8 @@ public:
 private:
   TerrainOptions options_;
   double last_stamp_{-1.};
-  std::deque<std::vector<Point>> frames_;
+  using Frame = std::unordered_map<Key, std::vector<Point>, KeyHash>;
+  std::deque<Frame> frames_;
   std::unordered_map<Key, TerrainCell, KeyHash> cells_;
   // Measured ground and hazards, including >= max_spread height differences.
   // Never initial assumptions; corrected by later sufficient evidence.
