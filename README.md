@@ -81,7 +81,9 @@ CAT探索は同じ`TerrainModel`を`recovery_navigation/elevation_difference_map
 評価はodom、SLAMとの合成・初期除外・health公開はadapterが担当する。
 この構成では点群をもう一度評価するNav2 layerを重ねず、adapterの地図を使う。
 
-Horizon用parameterは `config/horizon_terrain.yaml`。
+Horizon用parameterは [horizon_terrain.yaml](config/horizon_terrain.yaml)。
+`roi_profile` は recovery_navigation の mapper が base_link 座標で適用する。
+[観測範囲と矩形設定の互換性](../recovery_navigation/ELEVATION_DIFFERENCE_BACKEND_JA.md#観測範囲)を参照。
 改良版の統合仕様は[統合方針と実装](docs/ROBUST_ELEVATION_INTEGRATION_JA.md)。
 6点プロファイルは明示的な比較用設定として指定できる。
 リポジトリとbranchの一覧は隣のrecovery_explorationの
