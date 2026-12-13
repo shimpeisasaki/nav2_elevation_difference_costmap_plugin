@@ -12,7 +12,7 @@ Horizonにも接続できる。実機走行は未検証。
 
 ## 評価
 
-- 10cmセル、最新5入力を蓄積。各セル20点以上が既定。
+- 10cmセル。単体レイヤーの既定は最新5入力・最小20点。[Horizon設定](config/horizon_terrain.yaml)は最新10入力・最小12点。
 - 10–90%高さ幅で混在表面を検出。平面はこの区間の実測XYZ重心で評価する。
 - 5×5近傍の2次元支持を持つ平面を残差除外・再推定し、7度超を危険とする。
   周囲の面から3cm以上突出した、十分に観測された低障害物も検出する。
@@ -83,7 +83,7 @@ CAT探索は同じ`TerrainModel`を`recovery_navigation/elevation_difference_map
 
 Horizon用parameterは `config/horizon_terrain.yaml`。
 改良版の統合仕様は[統合方針と実装](docs/ROBUST_ELEVATION_INTEGRATION_JA.md)。
-6点プロファイルは明示的な比較用設定として指定できるが、既定は20点。
+6点プロファイルは明示的な比較用設定として指定できる。
 リポジトリとbranchの一覧は隣のrecovery_explorationの
 [EXPLORATION_REPOSITORIES_JA.md](../recovery_exploration/EXPLORATION_REPOSITORIES_JA.md)。
 
