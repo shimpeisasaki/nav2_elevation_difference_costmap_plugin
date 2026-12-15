@@ -84,7 +84,9 @@ CAT探索は同じ`TerrainModel`を`recovery_navigation/elevation_difference_map
 この構成では点群をもう一度評価するNav2 layerを重ねず、adapterの地図を使う。
 
 Horizon用parameterは [horizon_terrain.yaml](config/horizon_terrain.yaml)。
-`roi_profile` は recovery_navigation の mapper が base_link 座標で適用する。
+`roi_profile` と `roi_center_cutout` は recovery_navigation の mapper が取得時の
+base_link 座標で適用する。境界と既定値は[観測範囲](../recovery_navigation/ELEVATION_DIFFERENCE_BACKEND_JA.md#観測範囲)を参照。
+対応する mapper と一緒にビルドする。単体 ElevationLayer の設定は変わらない。
 [観測範囲と矩形設定の互換性](../recovery_navigation/ELEVATION_DIFFERENCE_BACKEND_JA.md#観測範囲)を参照。
 改良版の統合仕様は[統合方針と実装](docs/ROBUST_ELEVATION_INTEGRATION_JA.md)。
 6点プロファイルは明示的な比較用設定として指定できる。
