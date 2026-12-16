@@ -65,6 +65,9 @@ class TerrainModel
 public:
   explicit TerrainModel(TerrainOptions options = {});
   bool observe(const std::vector<Point> & points, double stamp);
+  // Optional output for adapters that keep observations in a different frame.
+  struct Update {Key key; TerrainCell cell; bool retain;};
+  bool observe(const std::vector<Point> & points, double stamp, std::vector<Update> * updates);
   // Point-specific evidence in the observation frame, never an absolute Z gate.
   // False means retain the point; local safe XY classification alone is insufficient.
   bool isMeasuredGround(const Point & point, double acquisition_time) const;
@@ -73,6 +76,11 @@ public:
   TerrainCell area(
     const std::array<std::array<double, 2>, 4> & quad, double now,
     EvidenceView view = EvidenceView::Local) const;
+  using Evidence = std::unordered_map<Key, TerrainCell, KeyHash>;
+  static TerrainCell patchArea(
+    const Evidence & patch, double resolution, const std::array<std::array<double, 2>, 4> & quad);
+  TerrainCell recentArea(
+    const std::array<std::array<double, 2>, 4> & quad, double now, double since) const;
   struct AreaEvidence
   {
     TerrainCell local;

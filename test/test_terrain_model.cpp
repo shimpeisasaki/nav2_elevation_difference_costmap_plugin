@@ -650,3 +650,27 @@ TEST(PointCloud, RetainedOffsetsSelectOriginalCompleteRecordsAcrossNanAndRowPadd
   EXPECT_THROW(terrain::readPoints(cloud, &offsets), std::invalid_argument);
   EXPECT_TRUE(offsets.empty());
 }
+
+TEST(TerrainModel, ExportsOnlyCurrentUpdatesAndQueriesRecentSupport)
+{
+  terrain::TerrainModel model(options());
+  std::vector<terrain::TerrainModel::Update> updates;
+  ASSERT_TRUE(model.observe(scene(), 1., &updates));
+  terrain::TerrainModel::Evidence patch;
+  for (const auto & u : updates) {
+    ASSERT_DOUBLE_EQ(u.cell.stamp, 1.);
+    if (u.retain) {patch.emplace(u.key, u.cell);}
+  }
+  ASSERT_FALSE(patch.empty());
+  terrain::GridProjection identity({1., 0., 0., 0., 1., 0.});
+  const auto q = identity.sourceQuad(-.05, -.05, .1);
+  EXPECT_EQ(terrain::TerrainModel::patchArea(patch, .1, q).cost, 0);
+  EXPECT_EQ(model.recentArea(q, 2., 1.).cost, 0);
+  EXPECT_EQ(model.recentArea(q, 2., 1.1).cost, 255);
+  patch.erase({0, 0});
+  EXPECT_EQ(terrain::TerrainModel::patchArea(patch, .1, q).cost, 255);
+  patch[{-1, -1}] = {254, 40, 1.};
+  EXPECT_EQ(terrain::TerrainModel::patchArea(patch, .1, q).cost, 254);
+  EXPECT_FALSE(model.observe(scene(), 1., &updates));
+  EXPECT_TRUE(updates.empty());
+}

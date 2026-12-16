@@ -200,3 +200,16 @@ decoderは入力header、XYZ、強度・時刻・tagを変更・再構成しな�
 当時の全22 baseline assertionと他の点・時刻・段差・外れ値試験は維持する。
 この修正の入力・RED・mutation・最終unit記録は同じ証拠directory下の
 `boundary_support/`。実ROS/Nav2 consumerの再受入は利用側の別記録とする。
+
+## 観測更新の取り出しと面積照会
+
+`TerrainModel::observe(points, stamp, &updates)` は採用した入力で判定できた
+セルのキー・判定・保持対象フラグを返す。出力は呼び出しごとにクリアする。
+時刻は累積窓で判定を確定した入力の時刻で、全構成点の取得時刻を表さない。
+従来の2引数版と単体Layerに履歴の管理は追加しない。
+
+`patchArea` は呼び出し側が保持する同一座標系のセル集合を対象に、
+`recentArea` は指定時刻以降に判定された局所セルを対象に、従来の面積照会と
+同じ重なり判定を行う。危険との重なりは優先し、全面の安全が確認できない場合は
+unknown とする。patchArea の free の stamp は 0 であり、鮮度の根拠には使えない。
+SLAM との時刻対応、世代、再投影は[利用側](../../recovery_navigation/ELEVATION_DIFFERENCE_BACKEND_JA.md#frontierでのslam補正への追従)が管理する。

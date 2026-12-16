@@ -185,6 +185,12 @@ void TerrainModel::setSlopeDetectionEnabled(bool enabled)
 }
 bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
 {
+  return observe(input, stamp, nullptr);
+}
+bool TerrainModel::observe(
+  const std::vector<Point> & input, double stamp, std::vector<Update> * updates)
+{
+  if (updates) {updates->clear();}
   ground_certificates_.clear();
   if (!std::isfinite(stamp) || stamp <= last_stamp_ || stamp < 0 || input.size() > 1000000) {
     return false;
@@ -377,7 +383,10 @@ bool TerrainModel::observe(const std::vector<Point> & input, double stamp)
   }
   // Insufficient observations cannot clear a previously measured hazard.
   for (const auto & item:evaluated) {
-    if (item.second.cost != 255) {cells_[item.first] = item.second;}
+    if (item.second.cost != 255) {
+      cells_[item.first] = item.second;
+      if (updates) {updates->push_back({item.first, item.second, retainable(item.second)});}
+    }
     if (options_.retain_global_evidence && retainable(item.second)) {
       retained_[item.first] = item.second;
     }
@@ -421,10 +430,9 @@ TerrainCell TerrainModel::at(Key key, double now, EvidenceView view) const
 }
 namespace
 {
-template<size_t N>
+template<size_t N, typename Lookup>
 std::array<TerrainCell, N> queryArea(
-  const TerrainModel & model, const std::array<std::array<double, 2>, 4> & q, double now,
-  const std::array<EvidenceView, N> & views)
+  double r, const std::array<std::array<double, 2>, 4> & q, double stamp, Lookup lookup)
 {
   double xmin = INFINITY, ymin = INFINITY, xmax = -INFINITY, ymax = -INFINITY;
   for (const auto & p:q) {
@@ -433,10 +441,10 @@ std::array<TerrainCell, N> queryArea(
     xmin = std::min(xmin, p[0]); xmax = std::max(xmax, p[0]);
     ymin = std::min(ymin, p[1]); ymax = std::max(ymax, p[1]);
   }
-  const double r = model.options().resolution;
+  if (!std::isfinite(r) || r < .02 || r > 1.) {return {};}
   if ((xmax - xmin) / r > 100 || (ymax - ymin) / r > 100) {return {};}
   std::array<TerrainCell, N> results;
-  results.fill(TerrainCell{0, 20, model.lastStamp()});
+  results.fill(TerrainCell{0, 20, stamp});
   bool any = false;
   size_t hazards = 0;
   const int first_x = int(std::floor(xmin / r)), last_x = int(std::floor(xmax / r));
@@ -448,7 +456,7 @@ std::array<TerrainCell, N> queryArea(
       for (size_t i = 0; i < N; ++i) {
         // Preserve the first hazard in each view, even after an unknown cell.
         if (results[i].cost == 254) {continue;}
-        const auto value = model.at({x, y}, now, views[i]);
+        const auto value = lookup(Key{x, y}, i);
         if (value.cost == 254) {
           results[i] = value;
           if (++hazards == N) {return results;}
@@ -466,12 +474,30 @@ TerrainCell TerrainModel::area(
   const std::array<std::array<double, 2>, 4> & q, double now,
   EvidenceView view) const
 {
-  return queryArea<1>(*this, q, now, {view})[0];
+  return queryArea<1>(options_.resolution, q, last_stamp_,
+    [&](Key key, size_t) {return at(key, now, view);})[0];
+}
+TerrainCell TerrainModel::patchArea(
+  const Evidence & patch, double resolution, const std::array<std::array<double, 2>, 4> & q)
+{
+  return queryArea<1>(resolution, q, 0., [&](Key key, size_t) {
+    const auto it = patch.find(key);
+    return it == patch.end() ? TerrainCell{} : it->second;
+  })[0];
+}
+TerrainCell TerrainModel::recentArea(
+  const std::array<std::array<double, 2>, 4> & q, double now, double since) const
+{
+  return queryArea<1>(options_.resolution, q, last_stamp_, [&](Key key, size_t) {
+    const auto cell = at(key, now);
+    return cell.stamp >= since ? cell : TerrainCell{};
+  })[0];
 }
 TerrainModel::AreaEvidence TerrainModel::areaBoth(
   const std::array<std::array<double, 2>, 4> & q, double now) const
 {
-  const auto cells = queryArea<2>(*this, q, now, {EvidenceView::Local, EvidenceView::Retained});
+  const auto cells = queryArea<2>(options_.resolution, q, last_stamp_,
+    [&](Key key, size_t i) {return at(key, now, i ? EvidenceView::Retained : EvidenceView::Local);});
   return {cells[0], cells[1]};
 }
 }  // namespace nav2_elevation_difference_costmap_plugin
