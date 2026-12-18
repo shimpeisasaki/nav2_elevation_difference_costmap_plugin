@@ -674,3 +674,29 @@ TEST(TerrainModel, ExportsOnlyCurrentUpdatesAndQueriesRecentSupport)
   EXPECT_FALSE(model.observe(scene(), 1., &updates));
   EXPECT_TRUE(updates.empty());
 }
+
+TEST(TerrainModel, SampleAreaIntersectsSafetyAndUnionsHazardsByEvaluation)
+{
+  using Model = terrain::TerrainModel;
+  Model::SamplePatch patch;
+  terrain::GridProjection identity({1., 0., 0., 0., 1., 0.});
+  const auto q = identity.sourceQuad(0., 0., 1.);
+  const auto query = [&]() {return Model::sampleArea(patch, .5, q);};
+  for (int y : {0, 1}) {
+    patch[{0, y}].safe = 1;
+    patch[{1, y}].safe = 2;
+  }
+  EXPECT_FALSE(query().ever_safe);
+  EXPECT_EQ(query().latest.cost, 255);
+  for (auto & entry : patch) {entry.second.safe |= 4;}
+  patch[{0, 0}].mixed = 8;
+  EXPECT_TRUE(query().ever_safe);
+  EXPECT_EQ(query().latest.reason, 30);
+  patch[{1, 0}].step = 4;
+  EXPECT_FALSE(query().ever_safe);
+  patch[{0, 0}].slope = uint64_t{1} << 63;
+  EXPECT_EQ(query().latest.reason, 60);
+  patch.erase({1, 1});
+  EXPECT_FALSE(query().ever_safe);
+  EXPECT_EQ(query().latest.cost, 254);
+}

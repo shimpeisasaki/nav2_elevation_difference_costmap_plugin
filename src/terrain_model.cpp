@@ -485,6 +485,32 @@ TerrainCell TerrainModel::patchArea(
     return it == patch.end() ? TerrainCell{} : it->second;
   })[0];
 }
+TerrainModel::PatchResult TerrainModel::sampleArea(
+  const SamplePatch & patch, double resolution, const std::array<std::array<double, 2>, 4> & q)
+{
+  Samples masks{UINT64_MAX, 0, 0, 0};
+  // Collect all overlaps without short-circuiting on a hazard in one sample.
+  const auto coverage = queryArea<1>(resolution, q, 0., [&](Key key, size_t) {
+    const auto it = patch.find(key);
+    if (it == patch.end()) {return TerrainCell{};}
+    const auto & v = it->second;
+    masks.safe &= v.safe;
+    masks.mixed |= v.mixed;
+    masks.step |= v.step;
+    masks.slope |= v.slope;
+    return TerrainCell{0, 20, 0.};
+  })[0];
+  const auto hazards = masks.mixed | masks.step | masks.slope;
+  const auto safe = coverage.cost == 0 ? masks.safe & ~hazards : 0;
+  if (!safe && !hazards) {return {};}
+  // Disjoint masks compare by their most recent set bit.
+  if (safe > hazards) {return {{0, 20, 0.}, true};}
+  uint64_t latest = uint64_t{1} << 63;
+  while (!(latest & hazards)) {latest >>= 1;}
+  const uint8_t reason = (latest & masks.slope) ? 60 : (latest & masks.step) ? 40 : 30;
+  return {{254, reason, 0.}, safe != 0};
+}
+
 TerrainCell TerrainModel::recentArea(
   const std::array<std::array<double, 2>, 4> & q, double now, double since) const
 {

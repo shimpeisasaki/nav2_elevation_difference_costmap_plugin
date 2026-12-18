@@ -86,6 +86,12 @@ public:
     TerrainCell local;
     TerrainCell retained;
   };
+  // One bit per evaluation, newest at the highest used bit.
+  struct Samples {uint64_t safe{}, mixed{}, step{}, slope{};};
+  using SamplePatch = std::unordered_map<Key, Samples, KeyHash>;
+  struct PatchResult {TerrainCell latest; bool ever_safe{};};
+  static PatchResult sampleArea(
+    const SamplePatch & patch, double resolution, const std::array<std::array<double, 2>, 4> & quad);
   // Share the geometric overlap checks, keeping hazard priority independent in each view.
   AreaEvidence areaBoth(const std::array<std::array<double, 2>, 4> & quad, double now) const;
   void reset();

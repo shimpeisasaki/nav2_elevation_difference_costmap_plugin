@@ -61,7 +61,7 @@ Nav2 layerと探索adapterはそれぞれ自分のTerrainModel instanceを持つ
 - `/recovery/global_navigation_map`：保持cacheの安全地面をfree、危険をoccupiedとして合成。
   SLAM unknownも実測安全でfreeにできるが、SLAM occupiedを消さない。
 
-局所回避と探索地図の目的は区別するが、今回の改良では新しい保持・確定システムを増やさない。
+補正追従中のFrontierでは下記の sampleArea による安全履歴が計画用地形危険に優先する。
 
 ## 改良版のglobal mapへの反映（採用方針）
 
@@ -212,4 +212,12 @@ decoderは入力header、XYZ、強度・時刻・tagを変更・再構成しな�
 `recentArea` は指定時刻以降に判定された局所セルを対象に、従来の面積照会と
 同じ重なり判定を行う。危険との重なりは優先し、全面の安全が確認できない場合は
 unknown とする。patchArea の free の stamp は 0 であり、鮮度の根拠には使えない。
+
+`sampleArea` は同じ座標変換を使う最大64回分の判定を一括照会する。
+SamplePatch の全キーで同じビット位置を同じ判定回に割り当て、新しい回を上位に置く。
+safe（20）は重なる全キーの積集合、mixed（30）・step（40）・slope（60）は
+それぞれ和集合を取り、危険の回を安全から除く。キー欠落時も危険は残す。
+latest は確定判定の最新値（stamp 0）、ever_safe は全面安全が1回以上あれば真。
+局所の点除去や単体Layerはこの履歴を使わない。
+[利用側の検証記録](../../recovery_navigation/validation/frontier_safe_once.md)を参照。
 SLAM との時刻対応、世代、再投影は[利用側](../../recovery_navigation/ELEVATION_DIFFERENCE_BACKEND_JA.md#frontierでのslam補正への追従)が管理する。
